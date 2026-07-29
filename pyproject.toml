@@ -1,0 +1,9 @@
+[project]
+name = "pirate-treasure-escape"
+version = "0.1.0"
+description = "Pirate Treasure Escape -- a Reinforcement Learning escape-room final project."
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
