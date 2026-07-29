@@ -299,6 +299,13 @@ def render(meta) -> None:
             mark_room_completed(1)
             _snapshot_episode(env, agent, "late", run_id, seed=seed)
             ss["r1_snapshot_targets"].add("late")
+            # app.py draws the sidebar BEFORE this room's own render(), so
+            # the sidebar drawn earlier in this exact script run still shows
+            # the pre-completion "Locked" state for Room 2 -- without this,
+            # it would stay stale until some unrelated later click happened
+            # to trigger a fresh rerun. Force one now so the sidebar (and
+            # everything else) repaints immediately with Room 2 unlocked.
+            st.rerun()
 
     render_progress_panel(
         status=ss["r1_status"],
