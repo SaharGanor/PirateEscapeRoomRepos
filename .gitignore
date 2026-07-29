@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.claude/
+
+# Generated training artifacts should not be committed by default.
+results/*
+!results/.gitkeep
+saved_episodes/*
+!saved_episodes/.gitkeep
+models/*
+!models/.gitkeep
+
+.streamlit/secrets.toml
