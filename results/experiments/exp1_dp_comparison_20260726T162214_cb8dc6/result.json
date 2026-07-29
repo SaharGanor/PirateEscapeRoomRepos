@@ -1,0 +1,67 @@
+{
+  "experiment_id": "exp1_dp_comparison_20260726T162214_cb8dc6",
+  "name": "Value Iteration vs Policy Iteration",
+  "config": {
+    "slip_probs": [
+      0.0,
+      0.15,
+      0.3,
+      0.45
+    ],
+    "gamma": 0.95,
+    "theta": 0.0001,
+    "max_iterations": 500,
+    "num_coins": 3
+  },
+  "seed": 42,
+  "timestamp": "2026-07-26T16:22:14.058257+00:00",
+  "raw_metrics": {
+    "0.0": {
+      "vi_iterations": 19,
+      "vi_time_seconds": 0.17286489997059107,
+      "vi_converged": true,
+      "pi_iterations": 11,
+      "pi_time_seconds": 1.1334008000558242,
+      "pi_converged": true,
+      "max_value_diff": 0.0,
+      "policy_disagreement_rate": 0.0
+    },
+    "0.15": {
+      "vi_iterations": 21,
+      "vi_time_seconds": 0.26346709998324513,
+      "vi_converged": true,
+      "pi_iterations": 11,
+      "pi_time_seconds": 1.8175095000769943,
+      "pi_converged": true,
+      "max_value_diff": 1.2478071809596258e-05,
+      "policy_disagreement_rate": 0.0
+    },
+    "0.3": {
+      "vi_iterations": 25,
+      "vi_time_seconds": 0.27232260000891984,
+      "vi_converged": true,
+      "pi_iterations": 10,
+      "pi_time_seconds": 1.8222085000015795,
+      "pi_converged": true,
+      "max_value_diff": 1.4390577725009734e-05,
+      "policy_disagreement_rate": 0.0
+    },
+    "0.45": {
+      "vi_iterations": 29,
+      "vi_time_seconds": 0.39172139996662736,
+      "vi_converged": true,
+      "pi_iterations": 11,
+      "pi_time_seconds": 1.6857545000966638,
+      "pi_converged": true,
+      "max_value_diff": 3.283419748356664e-05,
+      "policy_disagreement_rate": 0.0
+    }
+  },
+  "summary_metrics": {
+    "mean_vi_iterations": 23.5,
+    "mean_pi_iterations": 10.75,
+    "mean_policy_disagreement_rate": 0.0,
+    "max_value_diff_overall": 3.283419748356664e-05
+  },
+  "conclusion": "Over slip probabilities [0.0, 0.15, 0.3, 0.45], Value Iteration converged in 23.5 iterations on average and Policy Iteration in 10.8 (evaluation+improvement) rounds. Going from slip probability 0.0 to 0.45, Value Iteration's iteration count increased (19 -> 29). The two algorithms agreed on the optimal action in 100.0% of non-terminal states on average (max value-function difference observed: 0.00003), consistent with both converging to the same optimal policy for this MDP."
+}
