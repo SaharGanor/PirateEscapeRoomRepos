@@ -304,11 +304,13 @@ def test_room_4_train_one_click_auto_continues_through_all_chunks():
     # reaching the target across MULTIPLE chunks within a single click at
     # all (old behavior: stuck after the first chunk, e.g. 6/800).
     assert len(at.session_state["r4_metrics"].episode) >= 50
-    # Reaching the episode budget only guarantees a completion evaluation
-    # RAN (see test_room_4_only_completes_when_evaluated_success_rate_is_met
-    # below) -- with a budget this tiny the agent has no realistic chance of
-    # clearing the real success-rate bar, so "Paused" with a recorded
-    # completion notice is the expected outcome here, not "Completed".
+    # Reaching the episode budget only guarantees the "did any episode reach
+    # the harbor" check RAN (see
+    # test_room_4_completes_as_soon_as_one_episode_reaches_the_harbor and
+    # test_room_4_stays_paused_when_budget_exhausted_without_a_success below)
+    # -- with a budget this tiny the agent has no realistic chance of
+    # actually reaching the harbor, so "Paused" with a recorded completion
+    # notice is the expected outcome here, not "Completed".
     assert at.session_state["r4_status"] in ("Completed", "Paused")
     if at.session_state["r4_status"] == "Paused":
         assert at.session_state["r4_completion_notice"] is not None
@@ -316,16 +318,43 @@ def test_room_4_train_one_click_auto_continues_through_all_chunks():
         assert at.session_state["r4_completion_notice"] is None
 
 
-def test_room_4_only_completes_when_evaluated_success_rate_is_met():
-    """Regression test for the bug where Rooms 2/4/5 marked themselves
-    "Cleared" purely because the training episode budget ran out, with no
-    check that the learned policy actually succeeds (Room 3 already gated
-    correctly on a real evaluation; Room 4 did not). Monkeypatches
-    `evaluate_policy` to return a controlled success rate so the test does
-    not depend on whether real training actually clears the bar.
+def _dqn_chunk(terminated: bool) -> dict:
+    return {
+        "completed_episodes": [{
+            "total_reward": 10.0, "steps": 5, "terminated": terminated, "truncated": not terminated,
+            "rock_collisions": 0, "boundary_exits": 0, "epsilon": 0.5, "loss": 0.1, "avg_q": 1.0,
+        }],
+        "losses": [0.1],
+    }
+
+
+def test_room_4_completes_as_soon_as_one_episode_reaches_the_harbor():
+    """Room 4's completion bar is a single successful voyage, not a
+    statistical success-rate threshold (unlike Rooms 2/3, which still
+    require ~90% over 100 held-out evaluation episodes). Monkeypatches
+    `run_dqn_training_chunk` so a "reached the harbor" episode is guaranteed
+    on the very first chunk, independent of whether real training would
+    actually succeed that fast.
     """
     import ui.room_pages.room_4 as room_4_module
-    from training.metrics import EvaluationMetrics
+
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.session_state["page"] = "room_4"
+    at.run()
+    assert not at.exception
+
+    with unittest.mock.patch.object(room_4_module, "run_dqn_training_chunk", return_value=_dqn_chunk(terminated=True)):
+        train_buttons = [b for b in at.button if b.label == "▶ Train"]
+        train_buttons[0].click().run()
+        assert not at.exception
+
+    assert at.session_state["r4_status"] == "Completed"
+    assert at.session_state["r4_completion_notice"] is None
+    assert 4 in at.session_state["completed_rooms"]
+
+
+def test_room_4_stays_paused_when_budget_exhausted_without_a_success():
+    import ui.room_pages.room_4 as room_4_module
 
     at = AppTest.from_file(APP_PATH, default_timeout=180)
     at.session_state["page"] = "room_4"
@@ -333,20 +362,18 @@ def test_room_4_only_completes_when_evaluated_success_rate_is_met():
     assert not at.exception
 
     num_episodes_slider = [s for s in at.slider if s.key == "r4_num_episodes"][0]
-    num_episodes_slider.set_value(50)
-    max_steps_slider = [s for s in at.slider if s.key == "r4_max_steps"][0]
-    max_steps_slider.set_value(100)
+    num_episodes_slider.set_value(50)  # the slider's minimum
     at.run()
     assert not at.exception
 
-    below_threshold = EvaluationMetrics(success_rate=room_4_module.ROOM_SOLVED_SUCCESS_RATE - 0.1)
-    with unittest.mock.patch.object(room_4_module, "evaluate_policy", return_value=below_threshold):
+    with unittest.mock.patch.object(room_4_module, "run_dqn_training_chunk", return_value=_dqn_chunk(terminated=False)):
         train_buttons = [b for b in at.button if b.label == "▶ Train"]
         train_buttons[0].click().run()
         assert not at.exception
 
     assert at.session_state["r4_status"] == "Paused"
-    assert at.session_state["r4_completion_notice"] == below_threshold.success_rate
+    assert at.session_state["r4_completion_notice"] is True
+    assert 4 not in at.session_state["completed_rooms"]
 
 
 def test_room_4_reset_button_clears_state_without_exception():
@@ -426,12 +453,21 @@ def test_room_5_train_one_click_auto_continues_through_all_chunks():
     # Unlike Room 4 (which chunks by a fixed number of environment steps and
     # so can overshoot the target), Room 5's while-loop checks the target
     # after every single PPO update, so it lands on it exactly.
+    # This assumes a fully-random early PPO policy does not stumble into the
+    # harbor purely by luck within 10 updates -- true in practice given
+    # obstacles and the small 0.4m harbor radius (see
+    # test_room_5_completes_as_soon_as_one_episode_reaches_the_harbor below
+    # for the deliberately-forced case). If this ever flakes, that luck is
+    # the reason: reaching the harbor now stops training immediately rather
+    # than waiting for the full budget.
     assert len(at.session_state["r5_metrics"].episode) == 10
-    # Reaching the update budget only guarantees a completion evaluation RAN
-    # (see test_room_5_only_completes_when_evaluated_success_rate_is_met
-    # below) -- with a budget this tiny the agent has no realistic chance of
-    # clearing the real success-rate bar, so "Paused" with a recorded
-    # completion notice is the expected outcome here, not "Completed".
+    # Reaching the update budget only guarantees the "did any episode reach
+    # the harbor" check RAN (see
+    # test_room_5_completes_as_soon_as_one_episode_reaches_the_harbor and
+    # test_room_5_stays_paused_when_budget_exhausted_without_a_success below)
+    # -- with a budget this tiny the agent has no realistic chance of
+    # actually reaching the harbor, so "Paused" with a recorded completion
+    # notice is the expected outcome here, not "Completed".
     assert at.session_state["r5_status"] in ("Completed", "Paused")
     if at.session_state["r5_status"] == "Paused":
         assert at.session_state["r5_completion_notice"] is not None
@@ -439,16 +475,43 @@ def test_room_5_train_one_click_auto_continues_through_all_chunks():
         assert at.session_state["r5_completion_notice"] is None
 
 
-def test_room_5_only_completes_when_evaluated_success_rate_is_met():
-    """Regression test for the bug where Rooms 2/4/5 marked themselves
-    "Cleared" purely because the training budget ran out, with no check
-    that the learned policy actually succeeds (Room 3 already gated
-    correctly on a real evaluation; Room 5 did not). Monkeypatches
-    `evaluate_policy` to return a controlled success rate so the test does
-    not depend on whether real training actually clears the bar.
+def _ppo_chunk(terminated: bool) -> dict:
+    return {
+        "completed_episodes": [{
+            "total_reward": 10.0, "steps": 5, "terminated": terminated, "truncated": not terminated,
+            "collisions": 0, "boundary_exits": 0,
+        }],
+        "update_metrics": {"policy_loss": 0.1, "value_loss": 0.1, "entropy": 0.5, "approx_kl": 0.01, "clip_fraction": 0.05},
+    }
+
+
+def test_room_5_completes_as_soon_as_one_episode_reaches_the_harbor():
+    """Room 5's completion bar is a single successful voyage, not a
+    statistical success-rate threshold (unlike Rooms 2/3, which still
+    require ~90%/75% over 100 held-out evaluation episodes). Monkeypatches
+    `run_ppo_update` so a "reached the harbor" episode is guaranteed on the
+    very first update, independent of whether real training would actually
+    succeed that fast.
     """
     import ui.room_pages.room_5 as room_5_module
-    from training.metrics import EvaluationMetrics
+
+    at = AppTest.from_file(APP_PATH, default_timeout=180)
+    at.session_state["page"] = "room_5"
+    at.run()
+    assert not at.exception
+
+    with unittest.mock.patch.object(room_5_module, "run_ppo_update", return_value=_ppo_chunk(terminated=True)):
+        train_buttons = [b for b in at.button if b.label == "▶ Train"]
+        train_buttons[0].click().run()
+        assert not at.exception
+
+    assert at.session_state["r5_status"] == "Completed"
+    assert at.session_state["r5_completion_notice"] is None
+    assert 5 in at.session_state["completed_rooms"]
+
+
+def test_room_5_stays_paused_when_budget_exhausted_without_a_success():
+    import ui.room_pages.room_5 as room_5_module
 
     at = AppTest.from_file(APP_PATH, default_timeout=180)
     at.session_state["page"] = "room_5"
@@ -456,20 +519,18 @@ def test_room_5_only_completes_when_evaluated_success_rate_is_met():
     assert not at.exception
 
     num_updates_slider = [s for s in at.slider if s.key == "r5_num_updates"][0]
-    num_updates_slider.set_value(10)
-    rollout_slider = [s for s in at.slider if s.key == "r5_rollout"][0]
-    rollout_slider.set_value(256)
+    num_updates_slider.set_value(10)  # the slider's minimum
     at.run()
     assert not at.exception
 
-    below_threshold = EvaluationMetrics(success_rate=room_5_module.ROOM_SOLVED_SUCCESS_RATE - 0.1)
-    with unittest.mock.patch.object(room_5_module, "evaluate_policy", return_value=below_threshold):
+    with unittest.mock.patch.object(room_5_module, "run_ppo_update", return_value=_ppo_chunk(terminated=False)):
         train_buttons = [b for b in at.button if b.label == "▶ Train"]
         train_buttons[0].click().run()
         assert not at.exception
 
     assert at.session_state["r5_status"] == "Paused"
-    assert at.session_state["r5_completion_notice"] == below_threshold.success_rate
+    assert at.session_state["r5_completion_notice"] is True
+    assert 5 not in at.session_state["completed_rooms"]
 
 
 def test_room_5_reset_button_clears_state_without_exception():

@@ -31,12 +31,13 @@ UPDATES_PER_CLICK = 3
 STAGE_FRACTIONS = {"early": 0.05, "mid": 0.5, "late": 1.0}
 GENERALIZATION_SEED_BASE = 50000
 OBS_RANGE_EXPERIMENT_VALUES = [1, 2, 4, 6, 10]
-# Spending the full update budget is not the same as the ship actually being
-# able to reach the harbor reliably -- the room is only marked solved once a
-# real, frozen-policy evaluation (same protocol as the Evaluate button)
-# clears this bar (same pattern as Room 3; matches the >=80% held-out target
-# for Room 5 in README.md section 13).
-ROOM_SOLVED_SUCCESS_RATE = 0.80
+# Unlike Rooms 2/3 (which still require a ~90%/75% success rate over 100
+# held-out evaluation episodes), Room 5 unlocks the next room as soon as a
+# single episode within any PPO rollout actually reaches the harbor -- one
+# genuine success is the completion bar, not a statistical threshold.
+# README.md section 13's >=80% figure remains the benchmark quoted for
+# measuring trained-agent quality (see the Evaluate button below), it just
+# no longer gates the room-completion / next-room-unlock check.
 
 
 def _init_state() -> None:
@@ -250,6 +251,16 @@ def render(meta) -> None:
                 if stage not in ss["r5_snapshot_targets"] and fraction >= threshold:
                     _snapshot_episode(env, agent, stage, run_id, seed=seed)
                     ss["r5_snapshot_targets"].add(stage)
+            if any(e["terminated"] for e in chunk["completed_episodes"]) and ss["r5_status"] == "Training":
+                # One genuine success is the completion bar here, not a
+                # statistical threshold -- stop as soon as any episode in
+                # any rollout actually reaches the harbor.
+                ss["r5_status"] = "Completed"
+                ss["r5_completion_notice"] = None
+                mark_room_completed(5)
+                _snapshot_episode(env, agent, "late", run_id, seed=seed)
+                ss["r5_snapshot_targets"].add("late")
+                break
 
         elapsed = time.perf_counter() - start_time
         ss["r5_elapsed"] += elapsed
@@ -264,33 +275,10 @@ def render(meta) -> None:
                 room_metric=("Approx. KL divergence", round(last_update_metrics["approx_kl"], 5) if last_update_metrics else float("nan")),
                 custom_message="Charting a new course through the uncharted sea...",
             )
-        if len(metrics.episode) >= target:
-            # Spending the full update budget is not the same as the ship
-            # actually being able to reach the harbor reliably -- measure
-            # the frozen, greedy policy for real (identical protocol to the
-            # Evaluate button) before deciding whether this room counts as
-            # solved. A fresh env (same construction as `generalize_clicked`
-            # below) is used rather than the live training `env`: PPO's
-            # rollout is resumed across Train clicks via
-            # `ss["r5_train_state"]["current_obs"]` tied to `env`'s own
-            # internal state (see `training/ppo_trainer.py::run_ppo_update`),
-            # so a standalone evaluation on that same shared object would
-            # desync it from `r5_train_state` exactly like Room 4's
-            # `_fresh_rollout_env` docstring describes for DQN.
-            completion_env = PirateSeaEnv(num_obstacles=num_obstacles, max_visible_obstacles=max_visible_obstacles,
-                                           observation_range=observation_range, obstacle_speed=obstacle_speed,
-                                           ship_speed=ship_speed, randomness_level=randomness_level,
-                                           max_steps=max_steps, reward_shaping=reward_shaping)
-            completion_eval = evaluate_policy(completion_env, agent, num_episodes=30, base_seed=5000, explore=False)
-            if completion_eval.success_rate >= ROOM_SOLVED_SUCCESS_RATE:
-                ss["r5_status"] = "Completed"
-                ss["r5_completion_notice"] = None
-                mark_room_completed(5)
-                _snapshot_episode(env, agent, "late", run_id, seed=seed)
-                ss["r5_snapshot_targets"].add("late")
-            else:
-                ss["r5_status"] = "Paused"
-                ss["r5_completion_notice"] = completion_eval.success_rate
+        if ss["r5_status"] == "Training" and len(metrics.episode) >= target:
+            # Budget exhausted this run without a single successful voyage.
+            ss["r5_status"] = "Paused"
+            ss["r5_completion_notice"] = True
         # Otherwise r5_status stays "Training" and the rerun below starts
         # the next chunk automatically.
 
@@ -317,12 +305,11 @@ def render(meta) -> None:
         )
         if ss.get("r5_completion_notice") is not None:
             st.warning(
-                f"Training budget reached, but the evaluated success rate is only "
-                f"**{ss['r5_completion_notice'] * 100:.1f}%** (this room is marked solved at "
-                f"**{ROOM_SOLVED_SUCCESS_RATE * 100:.0f}%+**, measured over 30 greedy evaluation "
-                "episodes -- same protocol as the Evaluate button). Raise **Number of PPO "
-                "updates** above and click **Train** again to keep training this same agent -- "
-                "it resumes from its current network weights, it does not restart."
+                "Training budget reached, but the ship hasn't reached the harbor even once yet "
+                "in this run. Raise **Number of PPO updates** above and click **Train** again to "
+                "keep training this same agent -- it resumes from its current network weights, "
+                "it does not restart. The room unlocks the next one as soon as a single episode "
+                "reaches the harbor."
             )
 
     if evaluate_clicked:

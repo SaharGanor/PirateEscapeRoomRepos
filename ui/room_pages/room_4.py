@@ -32,12 +32,13 @@ STEPS_PER_CLICK = 3000
 STAGE_FRACTIONS = {"early": 0.05, "mid": 0.5, "late": 1.0}
 ABLATION_EPISODES = 150
 ABLATION_MAX_STEPS = 200
-# Spending the full episode budget is not the same as the ship actually
-# being able to reach the harbor reliably -- the room is only marked solved
-# once a real, frozen-policy evaluation (same protocol as the Evaluate
-# button) clears this bar (same pattern as Room 3; matches the >=85% target
-# for Room 4 in README.md section 13).
-ROOM_SOLVED_SUCCESS_RATE = 0.85
+# Unlike Rooms 2/3 (which still require a ~90%/75% success rate over 100
+# held-out evaluation episodes), Room 4 unlocks the next room as soon as a
+# single training episode actually reaches the harbor -- one genuine success
+# is the completion bar, not a statistical threshold. README.md section 13's
+# >=85% figure remains the benchmark quoted for measuring trained-agent
+# quality (see the Evaluate button below), it just no longer gates the
+# room-completion / next-room-unlock check.
 
 
 def _init_state() -> None:
@@ -250,6 +251,16 @@ def render(meta) -> None:
                 if stage not in ss["r4_snapshot_targets"] and fraction >= threshold:
                     _snapshot_episode(env, agent, stage, run_id, seed=seed)
                     ss["r4_snapshot_targets"].add(stage)
+            if ep["terminated"] and ss["r4_status"] == "Training":
+                # One genuine success is the completion bar here, not a
+                # statistical threshold -- stop as soon as any training
+                # episode actually reaches the harbor.
+                ss["r4_status"] = "Completed"
+                ss["r4_completion_notice"] = None
+                mark_room_completed(4)
+                _snapshot_episode(env, agent, "late", run_id, seed=seed)
+                ss["r4_snapshot_targets"].add("late")
+                break
 
         elapsed = time.perf_counter() - start_time
         ss["r4_elapsed"] += elapsed
@@ -265,24 +276,10 @@ def render(meta) -> None:
                 room_metric=("Average predicted Q-value", round(agent.last_avg_q, 3) if agent.last_avg_q is not None else float("nan")),
                 custom_message="The ship is learning to avoid rocks...",
             )
-        if len(metrics.episode) >= target:
-            # Spending the full episode budget is not the same as the ship
-            # actually being able to reach the harbor reliably -- measure
-            # the frozen, greedy policy for real (identical protocol to the
-            # Evaluate button, including the same `_fresh_rollout_env` --
-            # see its docstring for why the live training `env` cannot be
-            # reused for a standalone rollout) before deciding whether this
-            # room counts as solved.
-            completion_eval = evaluate_policy(_fresh_rollout_env(env), agent, num_episodes=50, base_seed=5000, explore=False)
-            if completion_eval.success_rate >= ROOM_SOLVED_SUCCESS_RATE:
-                ss["r4_status"] = "Completed"
-                ss["r4_completion_notice"] = None
-                mark_room_completed(4)
-                _snapshot_episode(env, agent, "late", run_id, seed=seed)
-                ss["r4_snapshot_targets"].add("late")
-            else:
-                ss["r4_status"] = "Paused"
-                ss["r4_completion_notice"] = completion_eval.success_rate
+        if ss["r4_status"] == "Training" and len(metrics.episode) >= target:
+            # Budget exhausted this run without a single successful voyage.
+            ss["r4_status"] = "Paused"
+            ss["r4_completion_notice"] = True
         # Otherwise r4_status stays "Training" and the rerun below starts
         # the next chunk automatically.
 
@@ -311,12 +308,11 @@ def render(meta) -> None:
         )
         if ss.get("r4_completion_notice") is not None:
             st.warning(
-                f"Training budget reached, but the evaluated success rate is only "
-                f"**{ss['r4_completion_notice'] * 100:.1f}%** (this room is marked solved at "
-                f"**{ROOM_SOLVED_SUCCESS_RATE * 100:.0f}%+**, measured over 50 greedy evaluation "
-                "episodes -- same protocol as the Evaluate button). Raise **Number of training "
-                "episodes** above and click **Train** again to keep training this same agent -- "
-                "it resumes from its current network weights, it does not restart."
+                "Training budget reached, but the ship hasn't reached the harbor even once yet "
+                "in this run. Raise **Number of training episodes** above and click **Train** "
+                "again to keep training this same agent -- it resumes from its current network "
+                "weights, it does not restart. The room unlocks the next one as soon as a single "
+                "training episode reaches the harbor."
             )
 
     if evaluate_clicked:
