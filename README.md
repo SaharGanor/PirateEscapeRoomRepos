@@ -195,7 +195,7 @@ is used only for the step-limit cutoff.
 | State space | `[ship_x, ship_y, ship_vx, ship_vy]` + up to `max_visible_obstacles` nearest obstacles within `observation_range` (centre-to-centre), each encoded as `[active, rel_x, rel_y, dist, one-hot type(4), rel_vx, rel_vy]`, zero-padded |
 | Action space | `0=keep velocity, 1..8=set velocity to one of the 8 compass directions` |
 | Transition model | **Unknown, and randomized every episode**: obstacle count/position/type, ship start, harbor, and sea current are all regenerated per episode (feasibility-checked via BFS, retried on failure). |
-| Reward | Harbor `+100` (terminal) · obstacle collision `-50` (resets to start, not terminal) · leaving the area `-30` (resets to start, not terminal) · dangerous proximity `-2` · one-time safe-avoidance `+0.5` per genuine near-miss · otherwise `-0.02` time cost `+` optional `±0.2` progress shaping |
+| Reward | Harbor `+200` (terminal) · obstacle collision `-50` (resets to start, not terminal) · leaving the area `-30` (resets to start, not terminal) · dangerous proximity `-2.5` · one-time safe-avoidance `+0.5` per genuine near-miss · otherwise `-0.02` time cost `+` optional `±0.3` progress shaping |
 | Terminal state | Reaching the harbor only. |
 | File / tests | `environments/pirate_sea.py`, `agents/ppo.py` / `tests/test_room_5.py` |
 
@@ -214,7 +214,8 @@ is used only for the step-limit cutoff.
 Every user-controllable hyperparameter is defined with a safe default, a
 valid range, and a help tooltip directly in each room's control deck (see
 `ui/common_controls.py`'s `param_slider`/`param_int_slider`/`param_select`
-helpers, and `config/room_configs.py` for the default dataclasses). Examples:
+helpers, and `config/room_configs.py` for the default dataclasses). A few
+representative examples, spanning every room:
 
 - **gamma** (all rooms): importance of future reward relative to immediate reward.
 - **alpha** (Rooms 2–3): tabular TD learning-rate step size.
@@ -223,6 +224,111 @@ helpers, and `config/room_configs.py` for the default dataclasses). Examples:
 - **GAE lambda** (Room 5): bias/variance tradeoff for advantage estimation.
 - **target update frequency** (Room 4): gradient steps between hard syncs of the DQN target network.
 - **observation range** (Room 5): maximum centre-to-centre distance at which an obstacle becomes visible.
+
+The full set, room by room, is listed below.
+
+### Optimal Solution Parameters
+
+The tables below list the shipped **default** value of every user-controllable
+parameter for every room, exactly as defined in `config/room_configs.py` and
+mirrored by each room's control-deck sliders in `ui/room_pages/room_N.py`.
+These are the values each room is validated against out of the box, and the
+starting point for any further tuning.
+
+#### Room 1 — Frozen Treasure Cave (Value / Policy Iteration)
+
+| Parameter | Default | Range |
+|---|---|---|
+| Algorithm | Value Iteration | Value Iteration / Policy Iteration |
+| Discount factor (gamma) | 0.95 | 0.5 – 0.999 |
+| Convergence threshold (theta) | 1e-4 | 1e-6 – 1e-2 |
+| Max iterations | 500 | 10 – 1000 |
+| Slip probability | 0.30 | 0.0 – 0.9 |
+| Number of coins | 3 | 0 – 4 |
+| Seed | 42 | 0 – 9999 |
+
+#### Room 2 — Lost Jungle Island (SARSA)
+
+| Parameter | Default | Range |
+|---|---|---|
+| Learning rate (alpha) | 0.15 | 0.01 – 1.0 |
+| Discount factor (gamma) | 0.95 | 0.5 – 0.999 |
+| Exploration schedule | Decaying epsilon | Decaying / Constant |
+| Epsilon start | 1.0 | 0.0 – 1.0 |
+| Epsilon minimum | 0.05 | 0.0 – 0.5 |
+| Epsilon decay | 0.995 | 0.90 – 0.9999 |
+| Swamp slip probability | 0.20 | 0.0 – 0.9 |
+| Number of training episodes | 2000 | 100 – 10000 |
+| Max steps per episode | 200 | fixed (not user-adjustable) |
+| Seed | 42 | 0 – 9999 |
+
+#### Room 3 — Cursed Treasure Cave (Q-Learning)
+
+| Parameter | Default | Range |
+|---|---|---|
+| Learning rate (alpha) | 0.15 | 0.1 – 1.0 |
+| Discount factor (gamma) | 0.95 | 0.5 – 0.999 |
+| Epsilon start | 1.0 | 0.0 – 1.0 |
+| Epsilon minimum | 0.05 | 0.0 – 0.5 |
+| Epsilon decay | 0.995 | 0.90 – 0.9999 |
+| Number of training episodes | 3000 | 100 – 15000 |
+| Ghost behaviour | Mixed | Mixed only — see note below |
+| Ghost chase probability | 0.6 | 0.4 – 0.75 |
+| Ghost speed | 1.0 | 1.0 – 1.5 (narrows dynamically with chase probability) |
+| Number of traps | 6 | 0 – 8 |
+| Number of diamonds | 3 | 0 – 4 |
+| Max steps per episode | 250 | fixed (not user-adjustable) |
+| Seed | 42 | 0 – 9999 |
+
+Note: "Random" and "Chase" ghost behaviors are still fully supported by
+`environments/cursed_cave.py`, but hidden from the Room 3 UI — they were
+measured to make training unreliable across the whole ghost-speed range (see
+`ui/room_pages/room_3.py`).
+
+#### Room 4 — Escape by Ship (DQN)
+
+| Parameter | Default | Range |
+|---|---|---|
+| DQN variant | Full (replay + target network) | Full / Replay only / Vanilla |
+| Learning rate | 1e-3 | 1e-4 – 5e-3 |
+| Discount factor (gamma) | 0.98 | 0.8 – 0.999 |
+| Batch size | 64 | 8 – 256 |
+| Replay buffer size | 20000 | 500 – 50000 |
+| Target update frequency | 200 | 10 – 1000 |
+| Epsilon start | 1.0 | 0.0 – 1.0 |
+| Epsilon minimum | 0.05 | 0.0 – 0.5 |
+| Epsilon decay | 0.995 | 0.90 – 0.9999 |
+| Hidden layer size | 64 | 16 – 256 |
+| Number of training episodes | 800 | 50 – 3000 |
+| Sea current strength | 0.15 | 0.0 – 0.5 |
+| Wind strength | 0.10 | 0.0 – 0.5 |
+| Max steps per episode | 700 | 100 – 1200 |
+| Progress reward shaping | On | On / Off |
+| Seed | 42 | 0 – 9999 |
+
+#### Room 5 — Pirate Sea Escape (PPO)
+
+| Parameter | Default | Range |
+|---|---|---|
+| Learning rate | 3e-4 | 1e-5 – 3e-3 |
+| Discount factor (gamma) | 0.99 | 0.9 – 0.999 |
+| GAE lambda | 0.95 | 0.8 – 1.0 |
+| PPO clip range | 0.2 | 0.05 – 0.4 |
+| Entropy coefficient | 0.01 | 0.0 – 0.05 |
+| Value loss coefficient | 0.5 | 0.1 – 1.0 |
+| Mini-batch size | 64 | 16 – 512 |
+| Rollout length | 2048 | 256 – 4096 |
+| Epochs per update | 4 | 1 – 10 |
+| Observation range | 4.0 m | 1.0 – 10.0 m |
+| Max visible obstacles | 5 | 1 – 10 |
+| Number of obstacles | 6 | 0 – 15 |
+| Obstacle speed | 0.0 m/s | 0.0 – 1.0 m/s |
+| Ship speed multiplier | 2.0× | 0.5 – 3.0× |
+| Environment randomness level | 1.0 | 0.0 – 2.0 |
+| Number of PPO updates | 150 | 10 – 1000 |
+| Max steps per episode | 550 | 100 – 750 |
+| Progress reward shaping | On | On / Off |
+| Seed | 42 | 0 – 9999 |
 
 ## 11. Training and evaluation process
 
